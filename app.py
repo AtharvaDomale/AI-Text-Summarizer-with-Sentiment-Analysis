@@ -1,170 +1,130 @@
-from flask import Flask, render_template_string, request, jsonify
+from flask import Flask, request, jsonify
+from flask_cors import CORS
 from transformers import pipeline
 import torch
 
 app = Flask(__name__)
+CORS(app)  # Enable CORS for frontend communication
 
-# Initialize models
+# Initialize AI models
 summarizer = pipeline("summarization", model="facebook/bart-large-cnn")
 sentiment_analyzer = pipeline("sentiment-analysis")
 
-HTML_TEMPLATE = """
-<!DOCTYPE html>
-<html>
-<head>
-    <title>AI Text Summarizer</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            min-height: 100vh;
-            padding: 20px;
-        }
-        .container {
-            max-width: 900px;
-            margin: 0 auto;
-            background: white;
-            border-radius: 15px;
-            padding: 40px;
-            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
-        }
-        h1 {
-            color: #667eea;
-            margin-bottom: 30px;
-            text-align: center;
-        }
-        textarea {
-            width: 100%;
-            padding: 15px;
-            border: 2px solid #ddd;
-            border-radius: 8px;
-            font-size: 16px;
-            resize: vertical;
-            min-height: 200px;
-            margin-bottom: 20px;
-        }
-        button {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            padding: 12px 30px;
-            border: none;
-            border-radius: 8px;
-            font-size: 16px;
-            cursor: pointer;
-            width: 100%;
-            font-weight: bold;
-        }
-        button:hover { opacity: 0.9; }
-        button:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-        }
-        .result {
-            margin-top: 30px;
-            padding: 20px;
-            background: #f8f9fa;
-            border-radius: 8px;
-            display: none;
-        }
-        .result h3 {
-            color: #667eea;
-            margin-bottom: 10px;
-        }
-        .sentiment {
-            display: inline-block;
-            padding: 5px 15px;
-            border-radius: 20px;
-            font-weight: bold;
-            margin-top: 10px;
-        }
-        .positive { background: #d4edda; color: #155724; }
-        .negative { background: #f8d7da; color: #721c24; }
-        .loading {
-            text-align: center;
-            color: #667eea;
-            margin-top: 20px;
-            display: none;
-        }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <h1>🤖 AI Text Summarizer & Sentiment Analyzer</h1>
-        <textarea id="textInput" placeholder="Paste your text here (minimum 100 words)..."></textarea>
-        <button onclick="summarizeText()">Analyze & Summarize</button>
-        <div class="loading" id="loading">Processing... This may take a moment.</div>
-        <div class="result" id="result">
-            <h3>Summary:</h3>
-            <p id="summary"></p>
-            <h3 style="margin-top: 20px;">Sentiment:</h3>
-            <span class="sentiment" id="sentiment"></span>
-        </div>
-    </div>
-
-    <script>
-        async function summarizeText() {
-            const text = document.getElementById('textInput').value;
-            if (text.length < 100) {
-                alert('Please enter at least 100 characters');
-                return;
-            }
-
-            document.getElementById('loading').style.display = 'block';
-            document.getElementById('result').style.display = 'none';
-            document.querySelector('button').disabled = true;
-
-            try {
-                const response = await fetch('/summarize', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ text: text })
-                });
-
-                const data = await response.json();
-                
-                document.getElementById('summary').innerText = data.summary;
-                document.getElementById('sentiment').innerText = 
-                    data.sentiment.label + ' (Score: ' + data.sentiment.score.toFixed(2) + ')';
-                document.getElementById('sentiment').className = 
-                    'sentiment ' + data.sentiment.label.toLowerCase();
-                
-                document.getElementById('result').style.display = 'block';
-            } catch (error) {
-                alert('Error: ' + error.message);
-            } finally {
-                document.getElementById('loading').style.display = 'none';
-                document.querySelector('button').disabled = false;
-            }
-        }
-    </script>
-</body>
-</html>
-"""
-
-@app.route('/')
-def index():
-    return render_template_string(HTML_TEMPLATE)
-
-@app.route('/summarize', methods=['POST'])
-def summarize():
-    data = request.json
-    text = data.get('text', '')
-    
-    if len(text) < 100:
-        return jsonify({'error': 'Text too short'}), 400
-    
-    # Generate summary
-    max_length = min(130, len(text.split()) // 2)
-    summary = summarizer(text, max_length=max_length, min_length=30, do_sample=False)
-    
-    # Analyze sentiment
-    sentiment = sentiment_analyzer(summary[0]['summary_text'])[0]
-    
+@app.route('/api/health', methods=['GET'])
+def health_check():
+    """Health check endpoint"""
     return jsonify({
-        'summary': summary[0]['summary_text'],
-        'sentiment': sentiment
+        'status': 'healthy',
+        'service': 'Text Summarizer API'
     })
 
+@app.route('/api/summarize', methods=['POST'])
+def summarize_text():
+    """
+    Summarize text and analyze sentiment
+    Expected JSON: { "text": "your long text here" }
+    """
+    try:
+        data = request.get_json()
+        
+        if not data or 'text' not in data:
+            return jsonify({
+                'error': 'No text provided',
+                'message': 'Please send JSON with "text" field'
+            }), 400
+        
+        text = data['text']
+        
+        # Validate text length
+        if len(text) < 100:
+            return jsonify({
+                'error': 'Text too short',
+                'message': 'Please provide at least 100 characters'
+            }), 400
+        
+        if len(text) > 10000:
+            return jsonify({
+                'error': 'Text too long',
+                'message': 'Maximum 10000 characters allowed'
+            }), 400
+        
+        # Generate summary
+        word_count = len(text.split())
+        max_length = min(130, word_count // 2)
+        min_length = min(30, max_length // 2)
+        
+        summary_result = summarizer(
+            text,
+            max_length=max_length,
+            min_length=min_length,
+            do_sample=False
+        )
+        
+        summary_text = summary_result[0]['summary_text']
+        
+        # Analyze sentiment of summary
+        sentiment_result = sentiment_analyzer(summary_text)[0]
+        
+        # Return results
+        return jsonify({
+            'success': True,
+            'original_length': len(text),
+            'summary': summary_text,
+            'summary_length': len(summary_text),
+            'sentiment': {
+                'label': sentiment_result['label'],
+                'score': round(sentiment_result['score'], 4)
+            }
+        }), 200
+        
+    except Exception as e:
+        return jsonify({
+            'error': 'Processing failed',
+            'message': str(e)
+        }), 500
+
+@app.route('/api/sentiment', methods=['POST'])
+def analyze_sentiment():
+    """
+    Analyze sentiment only
+    Expected JSON: { "text": "your text here" }
+    """
+    try:
+        data = request.get_json()
+        
+        if not data or 'text' not in data:
+            return jsonify({
+                'error': 'No text provided'
+            }), 400
+        
+        text = data['text']
+        
+        if len(text) < 10:
+            return jsonify({
+                'error': 'Text too short'
+            }), 400
+        
+        # Analyze sentiment
+        result = sentiment_analyzer(text)[0]
+        
+        return jsonify({
+            'success': True,
+            'sentiment': {
+                'label': result['label'],
+                'score': round(result['score'], 4)
+            }
+        }), 200
+        
+    except Exception as e:
+        return jsonify({
+            'error': 'Processing failed',
+            'message': str(e)
+        }), 500
+
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    print("Starting Text Summarizer API on http://localhost:5000")
+    print("Endpoints:")
+    print("  GET  /api/health - Health check")
+    print("  POST /api/summarize - Summarize and analyze sentiment")
+    print("  POST /api/sentiment - Analyze sentiment only")
+    app.run(debug=True, port=5000, host='0.0.0.0')
